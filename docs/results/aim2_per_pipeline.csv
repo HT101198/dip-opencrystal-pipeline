@@ -1,0 +1,22 @@
+pipeline,segmentation,size_MAE_px,mean_IoU,precision,recall,F1
+raw (no processing),otsu (naive baseline),23.2307,0.4185,0.3641,0.6153,0.4575
+raw (no processing),dark ring,8.9331,0.7559,0.4691,0.5603,0.5107
+raw (no processing),dark ring + watershed,7.1111,0.7237,0.3641,0.7383,0.4877
+CLAHE only,otsu (naive baseline),24.1976,0.4005,0.3468,0.6686,0.4567
+CLAHE only,dark ring,7.921,0.794,0.4417,0.507,0.4721
+CLAHE only,dark ring + watershed,6.3399,0.7586,0.3391,0.6448,0.4444
+illum. correct + CLAHE,otsu (naive baseline),23.5166,0.4121,0.3985,0.7244,0.5141
+illum. correct + CLAHE,dark ring,7.9037,0.7988,0.4423,0.4963,0.4677
+illum. correct + CLAHE,dark ring + watershed,6.25,0.7654,0.3365,0.63,0.4387
+notch + illum. + Gaussian,otsu (naive baseline),22.1926,0.4384,0.482,0.7244,0.5788
+notch + illum. + Gaussian,dark ring,8.9372,0.7552,0.4616,0.548,0.5011
+notch + illum. + Gaussian,dark ring + watershed,7.2333,0.7182,0.3617,0.7285,0.4834
+notch + illum. + median + CLAHE,otsu (naive baseline),23.5339,0.4112,0.3968,0.7227,0.5124
+notch + illum. + median + CLAHE,dark ring,7.581,0.8026,0.4414,0.4914,0.4651
+notch + illum. + median + CLAHE,dark ring + watershed,6.2223,0.7639,0.337,0.6243,0.4377
+notch + illum. + Gaussian + Wiener,otsu (naive baseline),20.9528,0.4613,0.5069,0.7531,0.6059
+notch + illum. + Gaussian + Wiener,dark ring,8.5174,0.7681,0.4712,0.5628,0.5129
+notch + illum. + Gaussian + Wiener,dark ring + watershed,6.8194,0.7359,0.3672,0.7383,0.4905
+illum. + FFT low-pass + CLAHE,otsu (naive baseline),23.6632,0.4092,0.394,0.7178,0.5087
+illum. + FFT low-pass + CLAHE,dark ring,7.9484,0.7916,0.4388,0.4971,0.4662
+illum. + FFT low-pass + CLAHE,dark ring + watershed,6.431,0.7531,0.34,0.6317,0.442

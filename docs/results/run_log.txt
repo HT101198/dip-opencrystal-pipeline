@@ -1,0 +1,15 @@
+[data] COCO: 359 images loaded; 728 listed in the JSON but not on disk (ignored), 0 unreadable, 0 annotations skipped (not polygons)
+[note] Only some in-focus beads are annotated in this dataset, so correct but unannotated detections count as false positives: precision and F1 are pessimistic; recall, size error and IoU are more reliable.
+[data] 359 images, image size 512x386, 1219 annotated particles (median 3/image) from data/raw/polystyrene
+[aim1] illumination unevenness (first image): 0.052
+[aim1] best by contrast/sharpness/noise score: notch + illum. + median + CLAHE
+[aim2] dark ring + watershed results per pipeline (recall | size MAE px | IoU | F1):
+   raw (no processing)                    recall=0.74  MAE=7.11  IoU=0.724  F1=0.49
+   CLAHE only                             recall=0.64  MAE=6.34  IoU=0.759  F1=0.44
+   illum. correct + CLAHE                 recall=0.63  MAE=6.25  IoU=0.765  F1=0.44
+   notch + illum. + Gaussian              recall=0.73  MAE=7.23  IoU=0.718  F1=0.48
+   notch + illum. + median + CLAHE        recall=0.62  MAE=6.22  IoU=0.764  F1=0.44
+   notch + illum. + Gaussian + Wiener     recall=0.74  MAE=6.82  IoU=0.736  F1=0.49
+   illum. + FFT low-pass + CLAHE          recall=0.63  MAE=6.43  IoU=0.753  F1=0.44
+[fig] saved /tmp/claude-0/s/388549684455/scratchpad/real_all/figure_pipeline_comparison.png
+[aim3] torch not installed -> skipped. Run `pip install torch` and re-run on your machine.
