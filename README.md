@@ -14,19 +14,16 @@ Three aims, one module each:
 | Aim | What it does | Code |
 |---|---|---|
 | 1 | Diagnose degradation and score candidate preprocessing pipelines | `src/aim1_preprocessing.py` |
-| 2 | Segment particles (Otsu, watershed) and compare with ground truth | `src/aim2_segmentation.py` |
+| 2 | Segment beads (Otsu baseline, dark ring, dark ring + watershed) and compare with ground truth | `src/aim2_segmentation.py` |
 | 3 | Train a small CNN on raw vs processed patches; accuracy vs training-set size | `src/aim3_cnn_compare.py` |
 
 ## Important status note
-- The pipeline has been **run only on synthetic images**. The real photographs could not be downloaded in the
-  environment where the code was written. The COCO loader **was** checked against the real `PolyS.json`
-  (Dataset-3 annotations): all 1087 annotated entries load with the right number of particles when paired with
-  blank placeholder images. Segmentation quality on the real photographs has **not** been measured.
-  Numbers in this README come from the synthetic sample, **not** from real crystallization data, and are not
-  evidence for or against the hypothesis.
-- **Aim 3 (CNN training) has not been run end to end**: PyTorch could not be installed in the environment where the
+- The pipeline **has been run on real PolyS photographs**: 359 annotated images (all 150 um bead folders that were
+  available in the download used for development) with 1219 annotated beads. Results are in `docs/results/`.
+- **Aim 3 (CNN training) has not been run end to end.** PyTorch could not be installed in the environment where the
   code was written. The patch-building and train/test-split code is tested; the CNN training code is syntax-checked only.
-  `run_pipeline.py` skips Aim 3 automatically if PyTorch is missing.
+  `run_pipeline.py` skips Aim 3 automatically if PyTorch is missing. Install `torch` and re-run to produce it.
+- No synthetic data is used anywhere in this repository. No real images are committed either (see "Data").
 
 ## Repository structure
     .
@@ -35,20 +32,18 @@ Three aims, one module each:
     ├── .gitignore
     ├── run_pipeline.py            main entry point (Aims 1-3)
     ├── src/
-    │   ├── data_io.py             loaders: images/masks folders and COCO-polygon annotations
-    │   ├── synthetic_data.py      simulated degraded crystal images with exact ground-truth masks
+    │   ├── data_io.py             PolyS.json (COCO polygons) loader
     │   ├── aim1_preprocessing.py
     │   ├── aim2_segmentation.py
     │   └── aim3_cnn_compare.py
     ├── tests/
-    │   └── test_data_and_eval.py  loader and metric tests (no real data needed)
+    │   └── test_data_and_eval.py  loader, segmenter and metric tests (build tiny images on the fly, no download needed)
     ├── scripts/
-    │   └── make_sample_data.py    regenerates data/sample/ (fixed seed)
+    │   └── make_sample_subset.py  optional: copy 3 annotated images + a small JSON into data/sample/
     ├── data/
-    │   ├── README.md              expected data format
-    │   ├── sample/                small synthetic images + masks (tracked)
+    │   ├── README.md              where the data goes and what it looks like
     │   └── raw/                   real data goes here (not tracked)
-    └── docs/example_output/       example results from the sample data
+    └── docs/results/              results of the run reported below (CSVs, figure, log)
 
 ## Requirements
 - Python 3.10+ (tested with 3.12)
@@ -65,10 +60,7 @@ Three aims, one module each:
     pip install torch
 
 ## Data
-**Bundled sample (works out of the box):** `data/sample/`, 12 synthetic 256x256 image/mask pairs. Regenerate with
-`python scripts/make_sample_data.py --n 12 --seed 2026`.
-
-**OpenCrystalData (real data, not included).** Barhate et al. (2024), *Digital Chemical Engineering*, 11, 100150,
+**OpenCrystalData (real data, not included in this repository).** Barhate et al. (2024), *Digital Chemical Engineering*, 11, 100150,
 https://doi.org/10.1016/j.dche.2024.100150; hosted on Kaggle: https://www.kaggle.com/opencrystaldata/datasets.
 The paper describes four datasets (Table 1 of the paper):
 
@@ -88,11 +80,11 @@ Dataset-3 10.34740/kaggle/dsv/6376944, Dataset-4 10.34740/kaggle/dsv/7414048 (re
 
 How to get Dataset-3:
 1. Sign in to Kaggle (free account) and open the dataset page (search "OpenCrystalData" or follow its DOI).
-2. Check the dataset's license on its Kaggle page. This repository does not redistribute any real data.
+2. Check the dataset's license on its Kaggle page. This repository does not redistribute any real data (the license was not verified when it was written).
 3. Download (website button, or the Kaggle CLI using your own token in `~/.kaggle/kaggle.json`, never inside this repo) and unzip into
    `data/raw/polystyrene/` (this folder is git-ignored).
 4. Put `PolyS.json` (the annotation file) next to the image folder, e.g. `data/raw/polystyrene/PolyS.json` and
-   `data/raw/polystyrene/PolyS/PS150_0.01wt/...`. The JSON's `file_name` values are relative paths such as
+   `data/raw/polystyrene/PolyS/PS150_1wt/...`. The JSON's `file_name` values are relative paths such as
    `PolyS/PS500_3.3wt/1586.png`, and the loader matches on that folder path. If your download is laid out
    differently, the first run prints how many images were not found.
 
@@ -117,74 +109,89 @@ Bead size in pixels (equivalent diameter from the polygons; median, with 10th to
 | 400 um | 496 | 382 | 162-514 |
 | 500 um | 167 | 420 | 155-621 |
 
-Expected input formats (see also `data/README.md`):
-- Folder format: `<folder>/images/<name>.png` + `<folder>/masks/<name>.png` (integer instance mask, 0 = background).
-- COCO format: image files under `--data`, plus `--coco-json <file>`; only polygon `segmentation` entries are read.
+The development download contained only the five 150 um folders (`PS150_1wt`, `PS150_2wt`, `PS150_2.5wt`,
+`PS150_3.3wt`, `PS150_5wt`; 500 images, 359 of them annotated, 1219 beads). The loader ignores JSON entries whose
+image is not on disk and prints how many, so a partial download works. The full dataset has not been run.
+
+Optional tiny sample: `python scripts/make_sample_subset.py --data data/raw/polystyrene --coco-json data/raw/polystyrene/PolyS.json --out data/sample`
+copies 3 annotated images (about 2 MB) and a small JSON to `data/sample/`, which `run_pipeline.py` can read via
+`--data data/sample --coco-json data/sample/PolyS_sample.json`. Commit it only if the dataset license allows redistribution.
 
 ## Running
-1. (Optional) regenerate the sample data: `python scripts/make_sample_data.py`
-2. Check the tests: `python tests/test_data_and_eval.py` (should print five "passed" lines)
-3. Run the workflow on the bundled sample: `python run_pipeline.py`
-4. Run on Dataset-3. Suggested starting command (random 20 annotated images across bead sizes, downscaled to 512 px,
-   thresholds scaled to bead size):
-   `python run_pipeline.py --data data/raw/polystyrene --coco-json data/raw/polystyrene/PolyS.json --sample-seed 1 --max-images 20 --max-side 512 --min-area 300 --min-distance 20 --out outputs/polystyrene`
-   Runtime measured on stand-in images drawn from the real polygons: about 1.4 s per image at `--max-side 512` and about
-   21 s per image at full 1360 x 1024, so all 1087 annotated images take roughly 25 min at 512 px. These values were
-   not tuned on real photographs, so inspect the output figure and adjust.
-5. Look in the output folder (default `outputs/`, git-ignored) for the files listed below.
+1. Check the tests (no data needed): `python tests/test_data_and_eval.py` (prints seven "passed" lines)
+2. Run on the data, with the defaults (30 random annotated images, downscaled to 512 px wide):
+   `python run_pipeline.py`
+   This expects `data/raw/polystyrene/PolyS.json` and the image folders below it. For other locations:
+   `python run_pipeline.py --data <image folder> --coco-json <PolyS.json>`
+   Reproduce the reported results with `python run_pipeline.py --max-images 359 --out outputs/all` (roughly 10 to 15 minutes on one CPU core).
+3. Look in the output folder (default `outputs/`, git-ignored) for the files listed below.
 
 Arguments:
 
 | Argument | Default | Meaning |
 |---|---|---|
-| `--data` | `data/sample` | Folder with `images/` + `masks/`, or (with `--coco-json`) the folder holding the images, or the word `synthetic` |
-| `--coco-json` | none | COCO polygon annotation file |
-| `--max-images` | all | Use only N images |
-| `--sample-seed` | none | COCO only: choose the N images at random (reproducible) instead of the first N, which would all come from one folder |
-| `--include-unannotated` | off | COCO only: keep images without annotations (they inflate false positives) |
-| `--max-side` | none | Downscale so the longer side is at most this many pixels (speed) |
-| `--min-area` | 40 | Smallest kept particle area in px; **rescale for your image resolution** |
-| `--min-distance` | 7 | Watershed: minimum spacing between particle centres in px; **rescale with particle size** |
+| `--data` | `data/raw/polystyrene` | Folder holding the PolyS image folders (searched recursively) |
+| `--coco-json` | `data/raw/polystyrene/PolyS.json` | Annotation file |
+| `--max-images` | 30 | Number of annotated images to use |
+| `--sample-seed` | 1 | Pick those images at random with this seed (so they span several folders); `-1` takes the first N |
+| `--include-unannotated` | off | Keep images without annotations (they inflate false positives) |
+| `--max-side` | 512 | Downscale so the longer side is at most this many pixels (`0` = full size, about 20 s per image) |
+| `--min-area` | 300 | Smallest kept bead area in px; **rescale with image size and bead size** |
+| `--min-distance` | 20 | Watershed: minimum spacing between bead centres in px; **rescale with bead size** |
 | `--out` | `outputs` | Output folder (created if missing) |
-| `--n`, `--seed` | 40, 7 | Only for `--data synthetic`: number of images and random seed |
 
-Other parameters live in the source: FFT spike threshold `z_thresh=3.0` (`aim1_preprocessing.find_periodic_peaks`; tuned on synthetic data), CLAHE `clip=2.0, tile=8`,
-Wiener assumed PSF sigma 1.5 px, IoU match threshold 0.3 (`aim2_segmentation.evaluate`), CNN patch 32 px, 25 epochs, seeds 0-4 (`aim3_cnn_compare`).
-The defaults were chosen on 256-px synthetic images; for real beads use the pixel sizes in the table above and tune `--min-area` and `--min-distance`.
+Other parameters live in the source: dark-ring threshold `k=6` and closing size 9 (`aim2_segmentation.dark_ring_mask`),
+FFT spike threshold `z_thresh=3.0` (`aim1_preprocessing.find_periodic_peaks`), CLAHE `clip=2.0, tile=8`, Wiener assumed PSF
+sigma 1.5 px, IoU match threshold 0.3 (`aim2_segmentation.evaluate`), CNN patch 32 px, 25 epochs, seeds 0-4 (`aim3_cnn_compare`).
+The segmentation defaults were chosen by trying a small grid on 30 randomly drawn annotated 150 um images (sampling seed 5)
+before the final run; the final run uses all 359 available images, so about 8% of them were also seen during that choice.
+The settings have not been checked on the 300, 400 and 500 um beads, which are larger in pixels (see the size table above).
 
 Outputs:
 
 | File | Content |
 |---|---|
 | `aim1_ranking.csv` | Each candidate pipeline's mean local contrast, edge sharpness, noise estimate and combined score |
-| `aim2_per_pipeline.csv` | Size MAE (px), mean IoU, precision, recall, F1 for every pipeline and both segmenters |
-| `figure_pipeline_comparison.png` | Raw vs. top-scored image, and watershed F1 per pipeline |
+| `aim2_per_pipeline.csv` | Size MAE (px), mean IoU, precision, recall, F1 for every pipeline and each of three segmenters |
+| `figure_pipeline_comparison.png` | Raw vs. top-scored image, and mean IoU per pipeline |
 | `aim3_data_efficiency.csv/.png` | Test accuracy vs. training fraction, raw vs processed (only if PyTorch is installed) |
 
-## Example output (bundled sample data, watershed segmentation)
-Produced by `python run_pipeline.py`; copies are in `docs/example_output/`.
+## Results (359 annotated PolyS images, 150 um beads, 1219 annotated beads, 512 px wide)
+From `docs/results/`. Metrics are computed per bead after one-to-one matching with the annotation (IoU of at least 0.3).
+Size error is the mean absolute difference of equivalent diameter in pixels (beads are about 60 px wide at this scale).
 
-| Pipeline | F1 | Size MAE (px) | Mean IoU |
-|---|---|---|---|
-| raw (no processing) | 0.95 | 1.08 | 0.903 |
-| illum. correct + CLAHE | 0.97 | 0.97 | 0.899 |
-| notch + illum. + median + CLAHE | 0.96 | 0.89 | 0.901 |
-| notch + illum. + Gaussian + Wiener | 0.97 | 0.72 | 0.924 |
+| Segmenter | Preprocessing | Size MAE (px) | Mean IoU | Recall | F1 |
+|---|---|---|---|---|---|
+| Otsu (naive baseline) | raw | 23.2 | 0.419 | 0.62 | 0.46 |
+| Dark ring | raw | 8.9 | 0.756 | 0.56 | 0.51 |
+| Dark ring + watershed | raw | 7.1 | 0.724 | 0.74 | 0.49 |
+| Dark ring + watershed | illum. correct + CLAHE | 6.3 | 0.765 | 0.63 | 0.44 |
+| Dark ring + watershed | notch + illum. + Gaussian + Wiener | 6.8 | 0.736 | 0.74 | 0.49 |
 
-![Pipeline comparison](docs/example_output/figure_pipeline_comparison.png)
+What this shows, with its limits:
+- Otsu assumes bright particles on a dark background; PolyS beads are dark rings on a light background, so it is a poor
+  baseline (size error about 23 px). The dark-ring segmenter cuts size error by about two thirds.
+- Preprocessing gives a **mixed** result for the dark-ring + watershed segmenter. CLAHE-based pipelines lower size error
+  (7.1 to about 6.2 px) and raise IoU, but also lower recall (0.74 to about 0.63). The Wiener pipeline keeps recall and lowers size error slightly (6.8 px).
+  The full table, including the other pipelines and segmenters, is `docs/results/aim2_per_pipeline.csv`.
+- The segmentation parameters were set on raw images, which may favour the raw input. No confidence intervals or significance tests
+  were computed, and a single parameter setting was used, so differences of a few hundredths in IoU should not be over-read.
+- Precision and F1 are pessimistic because only some in-focus beads are annotated; recall, size error and IoU are more reliable.
+- The Aim 1 combined score ranks "notch + illum. + median + CLAHE" first. That pipeline's segmentation is not the best on every metric, so the score is only a rough guide.
+
+![Pipeline comparison](docs/results/figure_pipeline_comparison.png)
 
 ## Known limitations
-1. Results are from synthetic data with bright particles on a dark background; real images will be harder and rankings may change.
-2. The Aim 1 score (contrast + sharpness - noise) does not reliably predict segmentation quality: in the example it
-   ranks a pipeline without the notch filter first, where CLAHE amplifies the stripes. Selecting pipelines by
-   downstream F1/size error on a validation split would be better and is not implemented.
-3. Dataset-3 leaves out-of-focus particles unannotated, so precision/F1 will be too pessimistic; Aim 3 negative patches may also contain such particles.
-4. Size is measured in pixels. Comparing with the manufacturer's size distribution needs a micrometre-per-pixel scale, which is not in this repository.
-5. Overlapping annotated polygons overwrite each other in the rebuilt masks; RLE-encoded annotations are skipped (a count is printed). The 1087 annotated images are about half of Dataset-3, and 150 um beads make up over half of the polygons.
-6. Aim 3 uses a stand-in task (particle vs background patches) and is untested end to end (see status note).
+1. Only the 150 um bead folders were available for testing. The 300-500 um beads (and the other 1800 images) are untested, and the pixel thresholds will need rescaling.
+2. The dark-ring segmenter is a hand-built classical method with fixed parameters; it is tuned to this bead appearance (dark outline, light background) and would not transfer to other crystal images without changes.
+3. Dataset-3 leaves out-of-focus and many in-focus beads unannotated, so precision/F1 are too pessimistic; Aim 3 negative patches may also contain such beads.
+4. Size is measured in pixels. Comparing with the manufacturer's size distribution needs a micrometre-per-pixel scale, which is not in the dataset files.
+5. Overlapping annotated polygons overwrite each other in the rebuilt masks; RLE-encoded annotations are skipped (a count is printed).
+6. Aim 3 uses a stand-in task (bead vs background patches) and has not been run (see status note).
 7. Wiener restoration assumes a Gaussian blur; the real blur is unknown.
-8. One random draw per condition in Aim 2; no confidence intervals yet.
-9. No license has been chosen; add one before making the repository public if you want others to reuse the code.
+8. One parameter setting and one pass over the data; no confidence intervals.
+9. The Aim 1 score does not reliably predict segmentation quality; selecting pipelines by downstream error on a validation split is not implemented.
+10. No license has been chosen; add one before making the repository public if you want others to reuse the code.
 
 ## Author and acknowledgments
 Hardik Tanti. Thanks to the OpenCrystalData authors (Barhate, Boyle, Salami, Wu, Taherimakhsousi, Rabinowitz, Bommarius,
