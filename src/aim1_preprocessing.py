@@ -10,6 +10,7 @@ Steps (matching the proposal):
   5. Score each candidate pipeline by local contrast and edge sharpness,
      and keep the best one.
 """
+import hashlib
 import itertools
 import numpy as np
 import cv2
@@ -40,7 +41,9 @@ def find_periodic_peaks(fft_mag, n_peaks=2, min_radius=4, z_thresh=3.0):
     cy, cx = h // 2, w // 2
     yy, xx = np.indices(fft_mag.shape)
     r = np.hypot(yy - cy, xx - cx).astype(int)
-    prof = np.array([np.median(fft_mag[r == k]) if (r == k).any() else 0 for k in range(r.max() + 1)])
+    # one pass over the image instead of one mask per radius (about 4x faster on 1360x1024 images)
+    prof = np.asarray(ndimage.median(fft_mag, labels=r, index=np.arange(r.max() + 1)), dtype=np.float64)
+    prof = np.nan_to_num(prof)
     resid = fft_mag - prof[r]
     resid[r < min_radius] = 0
     mad = np.median(np.abs(resid - np.median(resid))) + 1e-6
@@ -144,9 +147,23 @@ def score(img):
 
 
 # ---------------------------------------------------------------- pipelines
+_PEAK_CACHE = {}
+
+
+def _cached_peaks(img):
+    """Periodic-peak detection is the slowest diagnostic step and the runner asks for it once per
+    pipeline per image, so remember the result per image content."""
+    key = (img.shape, hashlib.blake2b(np.ascontiguousarray(img).tobytes(), digest_size=16).digest())
+    if key not in _PEAK_CACHE:
+        if len(_PEAK_CACHE) > 256:
+            _PEAK_CACHE.clear()
+        _PEAK_CACHE[key] = find_periodic_peaks(diagnose(img)["fft_mag"])
+    return _PEAK_CACHE[key]
+
+
 def candidate_pipelines(img):
     """Build a small, interpretable set of candidate pipelines (name -> function)."""
-    peaks = find_periodic_peaks(diagnose(img)["fft_mag"])
+    peaks = _cached_peaks(img)
 
     def p_none(x):
         return x
