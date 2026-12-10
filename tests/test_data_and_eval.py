@@ -55,6 +55,33 @@ def test_coco_roundtrip():
             assert res["tp"] == len(gt_ids) and np.mean(res["iou"]) > 0.9
 
 
+def test_coco_real_format_quirks():
+    """PolyS.json quirks: repeated base names across folders, unannotated images, polygon list per particle."""
+    with tempfile.TemporaryDirectory() as tmp:
+        images, annotations = [], []
+        for i, folder in enumerate(["PolyS/PS150_0.01wt", "PolyS/PS300_0.01wt", "PolyS/PS300_0.02wt"]):
+            os.makedirs(os.path.join(tmp, folder))
+            im = np.full((100, 120), 40 * (i + 1), np.uint8)
+            cv2.imwrite(os.path.join(tmp, folder, "same_name.png"), im)       # identical base name
+            images.append({"id": i + 1, "file_name": folder + "/same_name.png", "width": 120, "height": 100})
+        # annotate images 1 and 3 only; image 2 stays unannotated
+        for img_id, x0 in [(1, 10), (3, 50)]:
+            poly = [x0, 10, x0 + 30, 10, x0 + 30, 40, x0, 40]
+            annotations.append({"id": img_id, "image_id": img_id, "category_id": 1,
+                                "segmentation": [poly], "iscrowd": 0})
+        jpath = os.path.join(tmp, "PolyS.json")
+        json.dump({"images": images, "annotations": annotations}, open(jpath, "w"))
+
+        got = load_coco(tmp, jpath)
+        assert [g["name"] for g in got] == ["PolyS/PS150_0.01wt/same_name.png", "PolyS/PS300_0.02wt/same_name.png"]
+        assert got[0]["raw"][0, 0] == 40 and got[1]["raw"][0, 0] == 120       # each got its own folder's image
+        assert got[0]["mask"].dtype == np.uint16 and len(np.unique(got[0]["mask"])) == 2
+        assert len(load_coco(tmp, jpath, only_annotated=False)) == 3
+        a = [g["name"] for g in load_coco(tmp, jpath, only_annotated=False, max_images=2, sample_seed=1)]
+        b = [g["name"] for g in load_coco(tmp, jpath, only_annotated=False, max_images=2, sample_seed=1)]
+        assert a == b and len(a) == 2                                           # seeded sampling is reproducible
+
+
 def test_folder_loader_on_sample():
     items = load_folders(os.path.join(ROOT, "data", "sample"), max_images=2)
     assert len(items) == 2 and items[0]["raw"].shape == items[0]["mask"].shape
