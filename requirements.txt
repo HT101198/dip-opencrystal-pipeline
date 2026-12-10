@@ -1,0 +1,8 @@
+# Versions below are the ones the code was last tested with (Python 3.12).
+numpy>=1.26
+scipy>=1.11
+opencv-python>=4.9
+scikit-image>=0.22
+matplotlib>=3.8
+# Needed only for Aim 3 (CNN comparison). Aims 1-2 run without it.
+# torch>=2.2
