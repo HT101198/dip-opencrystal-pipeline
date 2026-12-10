@@ -2,8 +2,11 @@
 Aim 2: segment particles and validate size/shape against ground truth.
 
 Method (matching the proposal):
-  - Otsu thresholding as an interpretable baseline
-  - Watershed (on the distance transform) to split touching particles
+  - Otsu thresholding as a naive baseline (assumes bright particles on a dark background, which is NOT
+    how the PolyS beads look: they are dark rings with bright centres on a light background)
+  - Dark-ring segmentation: subtract the background, keep unusually dark pixels (the bead outline), close
+    gaps in the ring, fill the holes, and filter by size and solidity. Built for the real PolyS images.
+  - Watershed (on the distance transform) to split touching beads (applied to the dark-ring mask)
   - Metrics: mean absolute error of particle size (equivalent diameter, px)
              and IoU between matched predicted / ground-truth particles
 """
@@ -33,16 +36,47 @@ def segment_otsu(img, min_area=40):
     return label(otsu_mask(img, min_area=min_area))
 
 
-def segment_watershed(img, min_distance=7, min_area=40):
+def _background(img):
+    """Smooth background estimate: a large median filter on a quarter-size copy (fast), resized back."""
+    small = cv2.resize(img, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
+    k = max(3, (min(small.shape) // 8) | 1)          # odd kernel, about 1/8 of the shorter side
+    bg = cv2.medianBlur(small, min(k, 99))
+    return cv2.resize(bg, (img.shape[1], img.shape[0]), interpolation=cv2.INTER_LINEAR).astype(np.float32)
+
+
+def dark_ring_mask(img, k=6.0, close=9, min_area=300, min_solidity=0.8):
     """
-    Otsu mask + distance-transform watershed to separate touching particles.
-    min_distance (px) is the smallest allowed spacing between particle centres; min_area (px) drops specks.
-    Both defaults were tuned on 256-px synthetic images and must be rescaled for real image resolutions.
+    Bead mask for light-background images in which particles have a dark outline.
+    k: how many robust standard deviations darker than the background a pixel must be (higher = stricter)
+    close: size (px) of the closing that joins gaps in the outline before holes are filled
+    min_area (px), min_solidity: drop specks and ragged shapes (smears, cut-off fragments)
+    Defaults were tuned on 512-px-wide PolyS images (150 um beads, about 65 px across).
     """
-    mask = otsu_mask(img, min_area=min_area)
+    sm = cv2.GaussianBlur(img.astype(np.float32), (0, 0), 1.5)
+    d = _background(img) - sm                                   # positive where darker than the background
+    mad = np.median(np.abs(d - np.median(d))) * 1.4826 + 1e-6
+    ring = (d > k * mad + 8).astype(np.uint8)
+    ring = cv2.morphologyEx(ring, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (close, close)))
+    filled = ndimage.binary_fill_holes(ring).astype(np.uint8)
+    filled = cv2.morphologyEx(filled, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+    lab = label(filled > 0)
+    for r in regionprops(lab):
+        if r.area < min_area or r.solidity < min_solidity:
+            lab[lab == r.label] = 0
+    return lab > 0
+
+
+def segment_dark_ring(img, k=6.0, close=9, min_area=300):
+    """Connected components of the dark-ring mask (touching beads merge)."""
+    return label(dark_ring_mask(img, k=k, close=close, min_area=min_area))
+
+
+def segment_dark_ring_watershed(img, k=6.0, close=9, min_area=300, min_distance=20):
+    """Dark-ring mask followed by a distance-transform watershed to split touching beads."""
+    mask = dark_ring_mask(img, k=k, close=close, min_area=min_area, min_solidity=0.6)
     dist = ndimage.distance_transform_edt(mask)
     peaks = peak_local_max(dist, min_distance=min_distance, labels=label(mask), exclude_border=False)
-    markers = np.zeros_like(mask, dtype=np.int32)
+    markers = np.zeros(mask.shape, dtype=np.int32)
     for i, (y, x) in enumerate(peaks, start=1):
         markers[y, x] = i
     return watershed(-dist, markers, mask=mask)

@@ -1,14 +1,12 @@
 """
-Data loading for the pipeline. Every loader returns a list of dicts:
-    {"raw": uint8 HxW grayscale image, "mask": int32 HxW instance mask (0 = background, k = particle k), "name": str}
+Data loading for the OpenCrystalData Dataset-3 (polystyrene microspheres, "PolyS").
 
-Two input layouts are supported:
+load_coco returns a list of dicts:
+    {"raw": uint8 HxW grayscale image, "mask": uint16 HxW instance mask (0 = background, k = particle k),
+     "name": the file_name from PolyS.json}
 
-1. load_folders  - <root>/images/<name>.png and <root>/masks/<name>.png (the bundled sample format)
-2. load_coco     - image files plus one COCO-format JSON with polygon annotations (OpenCrystalData
-                   Dataset-3, polystyrene microspheres, file PolyS.json). In that file "segmentation" is a
-                   list of polygons ([[x1, y1, x2, y2, ...], ...]); the "area" field is the bounding-box area
-                   and is never used here. Only polygon segmentations are read.
+PolyS.json is COCO format: "segmentation" is a list of polygons ([[x1, y1, x2, y2, ...], ...]); the "area"
+field is the bounding-box area and is never used here. Only polygon segmentations are read.
 """
 import json
 import os
@@ -27,26 +25,6 @@ def _resize_pair(img, mask, max_side):
     size = (int(round(img.shape[1] * s)), int(round(img.shape[0] * s)))
     return (cv2.resize(img, size, interpolation=cv2.INTER_AREA),
             cv2.resize(mask, size, interpolation=cv2.INTER_NEAREST))
-
-
-def load_folders(root, max_images=None, max_side=None):
-    img_dir, mask_dir = os.path.join(root, "images"), os.path.join(root, "masks")
-    items = []
-    for fn in sorted(os.listdir(img_dir)):
-        stem = os.path.splitext(fn)[0]
-        mpath = next((os.path.join(mask_dir, stem + e) for e in (".png", ".tif", ".tiff")
-                      if os.path.exists(os.path.join(mask_dir, stem + e))), None)
-        if mpath is None:
-            continue
-        img = cv2.imread(os.path.join(img_dir, fn), cv2.IMREAD_GRAYSCALE)
-        mask = cv2.imread(mpath, cv2.IMREAD_UNCHANGED).astype(np.int32)
-        img, mask = _resize_pair(img, mask, max_side)
-        items.append({"raw": img, "mask": mask, "name": stem})
-        if max_images and len(items) >= max_images:
-            break
-    if not items:
-        raise SystemExit(f"No image/mask pairs found under {root} (expected images/ and masks/ folders)")
-    return items
 
 
 def _build_path_index(image_root):

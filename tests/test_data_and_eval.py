@@ -1,9 +1,8 @@
 """
 Run with:  python -m pytest tests/    (or simply:  python tests/test_data_and_eval.py)
 
-These tests do not need the real dataset. The COCO test writes a COCO-style JSON from synthetic
-ground-truth masks and checks that load_coco() rebuilds equivalent masks, which verifies the polygon
-parsing against the COCO structure described in the OpenCrystalData paper.
+These tests need no dataset. They build tiny throw-away images and a PolyS-style COCO file in a temporary
+folder, so the loader, the metrics and the bead segmenter can be checked without downloading anything.
 """
 import json
 import os
@@ -15,102 +14,103 @@ import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
-from synthetic_data import make_dataset          # noqa: E402
-from data_io import load_coco, load_folders      # noqa: E402
-from aim2_segmentation import evaluate           # noqa: E402
+from data_io import load_coco                                                   # noqa: E402
+from aim2_segmentation import evaluate, segment_dark_ring, segment_dark_ring_watershed  # noqa: E402
 
 
-def _iou(a, b):
-    return np.logical_and(a, b).sum() / np.logical_or(a, b).sum()
+def _beads(centres, radius=30, shape=(256, 320)):
+    """Light background with dark-ringed, bright-centred discs (the look of the PolyS beads) and exact masks."""
+    img = np.full(shape, 200, np.uint8)
+    mask = np.zeros(shape, np.uint16)
+    for k, (cy, cx) in enumerate(centres, start=1):
+        cv2.circle(img, (cx, cy), radius, 60, 5)             # dark outline
+        cv2.circle(img, (cx, cy), radius - 4, 215, -1)       # bright centre
+        cv2.circle(mask, (cx, cy), radius, k, -1)
+    return cv2.GaussianBlur(img, (0, 0), 1.0), mask
+
+
+def _poly(mask, k):
+    cnts, _ = cv2.findContours((mask == k).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    return max(cnts, key=cv2.contourArea).reshape(-1).tolist()
+
+
+def _write_coco(tmp, entries):
+    """entries: list of (file_name, image, mask or None). Returns the JSON path."""
+    images, anns = [], []
+    for i, (fn, img, mask) in enumerate(entries, start=1):
+        os.makedirs(os.path.dirname(os.path.join(tmp, fn)), exist_ok=True)
+        cv2.imwrite(os.path.join(tmp, fn), img)
+        images.append({"id": i, "file_name": fn, "width": img.shape[1], "height": img.shape[0]})
+        if mask is not None:
+            for k in [k for k in np.unique(mask) if k != 0]:
+                anns.append({"id": len(anns) + 1, "image_id": i, "category_id": 1,
+                             "segmentation": [_poly(mask, k)], "iscrowd": 0})
+    path = os.path.join(tmp, "PolyS.json")
+    json.dump({"images": images, "annotations": anns, "categories": [{"id": 1, "name": "Spherical"}]}, open(path, "w"))
+    return path
 
 
 def test_coco_roundtrip():
-    data = make_dataset(3, seed=11)
+    img, mask = _beads([(80, 90), (160, 220)])
     with tempfile.TemporaryDirectory() as tmp:
-        images, annotations, ann_id = [], [], 1
-        for i, d in enumerate(data):
-            name = f"sub/img_{i}.png"
-            os.makedirs(os.path.join(tmp, "sub"), exist_ok=True)   # JSON file_name carries a folder prefix
-            cv2.imwrite(os.path.join(tmp, name), d["raw"])
-            images.append({"id": i + 1, "file_name": name, "width": 256, "height": 256})
-            for pid in [k for k in np.unique(d["mask"]) if k != 0]:
-                cnts, _ = cv2.findContours((d["mask"] == pid).astype(np.uint8),
-                                           cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-                poly = max(cnts, key=cv2.contourArea).reshape(-1).tolist()
-                annotations.append({"id": ann_id, "image_id": i + 1, "category_id": 1,
-                                    "segmentation": [poly], "iscrowd": 0})
-                ann_id += 1
-        jpath = os.path.join(tmp, "annotations.json")
-        json.dump({"images": images, "annotations": annotations, "categories": [{"id": 1, "name": "particle"}]},
-                  open(jpath, "w"))
-
-        loaded = load_coco(tmp, jpath)
-        assert len(loaded) == 3
-        for d, l in zip(data, loaded):
-            gt_ids = [k for k in np.unique(d["mask"]) if k != 0]
-            new_ids = [k for k in np.unique(l["mask"]) if k != 0]
-            assert len(gt_ids) == len(new_ids)
-            # rebuilt particles overlap the originals almost perfectly
-            res = evaluate(l["mask"], d["mask"], iou_thresh=0.5)
-            assert res["tp"] == len(gt_ids) and np.mean(res["iou"]) > 0.9
+        j = _write_coco(tmp, [("PolyS/PS150_1wt/a.png", img, mask)])
+        got = load_coco(tmp, j)
+        assert len(got) == 1 and got[0]["mask"].dtype == np.uint16
+        res = evaluate(got[0]["mask"], mask, iou_thresh=0.5)
+        assert res["tp"] == 2 and np.mean(res["iou"]) > 0.9
 
 
 def test_coco_real_format_quirks():
     """PolyS.json quirks: repeated base names across folders, unannotated images, polygon list per particle."""
+    img, mask = _beads([(80, 90)])
     with tempfile.TemporaryDirectory() as tmp:
-        images, annotations = [], []
+        entries = []
         for i, folder in enumerate(["PolyS/PS150_0.01wt", "PolyS/PS300_0.01wt", "PolyS/PS300_0.02wt"]):
-            os.makedirs(os.path.join(tmp, folder))
-            im = np.full((100, 120), 40 * (i + 1), np.uint8)
-            cv2.imwrite(os.path.join(tmp, folder, "same_name.png"), im)       # identical base name
-            images.append({"id": i + 1, "file_name": folder + "/same_name.png", "width": 120, "height": 100})
-        # annotate images 1 and 3 only; image 2 stays unannotated
-        for img_id, x0 in [(1, 10), (3, 50)]:
-            poly = [x0, 10, x0 + 30, 10, x0 + 30, 40, x0, 40]
-            annotations.append({"id": img_id, "image_id": img_id, "category_id": 1,
-                                "segmentation": [poly], "iscrowd": 0})
-        jpath = os.path.join(tmp, "PolyS.json")
-        json.dump({"images": images, "annotations": annotations}, open(jpath, "w"))
-
-        got = load_coco(tmp, jpath)
+            im = np.full((256, 320), 40 * (i + 1), np.uint8)               # distinguishable by brightness
+            entries.append((folder + "/same_name.png", im, mask if i != 1 else None))   # image 2 unannotated
+        j = _write_coco(tmp, entries)
+        got = load_coco(tmp, j)
         assert [g["name"] for g in got] == ["PolyS/PS150_0.01wt/same_name.png", "PolyS/PS300_0.02wt/same_name.png"]
-        assert got[0]["raw"][0, 0] == 40 and got[1]["raw"][0, 0] == 120       # each got its own folder's image
-        assert got[0]["mask"].dtype == np.uint16 and len(np.unique(got[0]["mask"])) == 2
-        assert len(load_coco(tmp, jpath, only_annotated=False)) == 3
-        a = [g["name"] for g in load_coco(tmp, jpath, only_annotated=False, max_images=2, sample_seed=1)]
-        b = [g["name"] for g in load_coco(tmp, jpath, only_annotated=False, max_images=2, sample_seed=1)]
-        assert a == b and len(a) == 2                                           # seeded sampling is reproducible
+        assert got[0]["raw"][0, 0] == 40 and got[1]["raw"][0, 0] == 120    # each got its own folder's image
+        assert len(load_coco(tmp, j, only_annotated=False)) == 3
+        a = [g["name"] for g in load_coco(tmp, j, only_annotated=False, max_images=2, sample_seed=1)]
+        b = [g["name"] for g in load_coco(tmp, j, only_annotated=False, max_images=2, sample_seed=1)]
+        assert a == b and len(a) == 2                                       # seeded sampling is reproducible
 
 
 def test_coco_never_pairs_with_other_folder():
     """If PS500/x.png is absent but PS150/x.png exists, the PS500 entry must be skipped, not mis-paired."""
+    img, mask = _beads([(80, 90)])
     with tempfile.TemporaryDirectory() as tmp:
-        os.makedirs(os.path.join(tmp, "PolyS", "PS150_1wt"))
-        cv2.imwrite(os.path.join(tmp, "PolyS", "PS150_1wt", "x.png"), np.zeros((50, 50), np.uint8))
-        poly = [5, 5, 30, 5, 30, 30, 5, 30]
-        images = [{"id": 1, "file_name": "PolyS/PS500_1wt/x.png"}]
-        anns = [{"id": 1, "image_id": 1, "category_id": 1, "segmentation": [poly], "iscrowd": 0}]
-        jpath = os.path.join(tmp, "a.json")
-        json.dump({"images": images, "annotations": anns}, open(jpath, "w"))
+        j = _write_coco(tmp, [("PolyS/PS150_1wt/x.png", img, None), ("PolyS/PS500_1wt/x.png", img, mask)])
+        os.remove(os.path.join(tmp, "PolyS", "PS500_1wt", "x.png"))
         try:
-            load_coco(tmp, jpath)
+            load_coco(tmp, j)                     # only the PS500 entry is annotated and its file is gone
             raise AssertionError("should have refused to pair with the PS150 image")
         except SystemExit:
             pass
 
 
-def test_folder_loader_on_sample():
-    items = load_folders(os.path.join(ROOT, "data", "sample"), max_images=2)
-    assert len(items) == 2 and items[0]["raw"].shape == items[0]["mask"].shape
+def test_dark_ring_segmenter_finds_beads():
+    img, mask = _beads([(80, 90), (170, 230)])
+    for seg in (segment_dark_ring, segment_dark_ring_watershed):
+        r = evaluate(seg(img, min_area=300), mask, iou_thresh=0.5)
+        assert r["tp"] == 2 and r["fp"] == 0 and np.mean(r["iou"]) > 0.6, seg.__name__
+
+
+def test_watershed_splits_touching_beads():
+    img, mask = _beads([(120, 100), (120, 152)], radius=30)       # 52 px apart: rings touch
+    r = evaluate(segment_dark_ring_watershed(img, min_area=300, min_distance=15), mask, iou_thresh=0.5)
+    assert r["tp"] == 2
 
 
 def test_evaluate_perfect_and_empty():
-    m = make_dataset(1, seed=3)[0]["mask"]
+    _, m = _beads([(80, 90), (170, 230)])
     perfect = evaluate(m, m)
     assert perfect["fp"] == 0 and perfect["fn"] == 0
     assert np.allclose(perfect["iou"], 1.0) and np.allclose(perfect["size_err"], 0.0)
     empty = evaluate(np.zeros_like(m), m)
-    assert empty["tp"] == 0 and empty["fn"] == len([k for k in np.unique(m) if k != 0])
+    assert empty["tp"] == 0 and empty["fn"] == 2
 
 
 def test_evaluate_counts_false_positive_and_shift():
