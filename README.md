@@ -29,7 +29,7 @@ Three aims, one module each:
     .
     ├── README.md
     ├── requirements.txt
-    ├── .gitignore
+    ├── .gitignore                 also ignores local folders such as .venv, .venv-1 and .vs
     ├── run_pipeline.py            main entry point (Aims 1-3)
     ├── src/
     │   ├── data_io.py             PolyS.json (COCO polygons) loader
@@ -42,7 +42,9 @@ Three aims, one module each:
     │   └── make_sample_subset.py  optional: copy 3 annotated images + a small JSON into data/sample/
     ├── data/
     │   ├── README.md              where the data goes and what it looks like
-    │   └── raw/                   real data goes here (not tracked)
+    │   └── raw/polystyrene/       real data goes here (not tracked)
+    │       ├── PolyS.json             annotation file
+    │       └── PolyS/PS150_1wt/...    image folders
     └── docs/results/              results of the run reported below (CSVs, figure, log)
 
 ## Requirements
@@ -52,10 +54,13 @@ Three aims, one module each:
 
 ## Installation
     git clone <this-repository-url>
-    cd <repository-folder>
+    cd <repository-folder>           # the folder that contains requirements.txt
     python -m venv .venv
-    source .venv/bin/activate        # Windows: .venv\Scripts\activate
+    source .venv/bin/activate        # Windows PowerShell: .venv\Scripts\activate
     pip install -r requirements.txt
+
+Local folders such as `.venv`, `.venv-1` (extra virtual environments) and `.vs` (Visual Studio) are listed in
+`.gitignore` and are never committed. Run all commands from the folder that contains `requirements.txt`.
     # optional, for Aim 3:
     pip install torch
 
@@ -83,8 +88,14 @@ How to get Dataset-3:
 2. Check the dataset's license on its Kaggle page. This repository does not redistribute any real data (the license was not verified when it was written).
 3. Download (website button, or the Kaggle CLI using your own token in `~/.kaggle/kaggle.json`, never inside this repo) and unzip into
    `data/raw/polystyrene/` (this folder is git-ignored).
-4. Put `PolyS.json` (the annotation file) next to the image folder, e.g. `data/raw/polystyrene/PolyS.json` and
-   `data/raw/polystyrene/PolyS/PS150_1wt/...`. The JSON's `file_name` values are relative paths such as
+4. Put `PolyS.json` (the annotation file) and the `PolyS` image folder side by side inside `data/raw/polystyrene/`,
+   so you end up with exactly these two paths:
+
+       data/raw/polystyrene/PolyS.json
+       data/raw/polystyrene/PolyS/PS150_1wt/<id>.png      (and the other PS... folders)
+
+   Do not nest a second `PolyS` folder (for example `PolyS/PolyS/PS150_1wt`) unless you pass `--data` accordingly;
+   the loader searches below `--data` recursively, so extra nesting still works, but the JSON must be found at `--coco-json`. The JSON's `file_name` values are relative paths such as
    `PolyS/PS500_3.3wt/1586.png`, and the loader matches on that folder path. If your download is laid out
    differently, the first run prints how many images were not found.
 
