@@ -28,14 +28,18 @@ def otsu_mask(img, min_area=40):
     return lab > 0
 
 
-def segment_otsu(img):
+def segment_otsu(img, min_area=40):
     """Baseline: connected components of the Otsu mask (touching particles merge)."""
-    return label(otsu_mask(img))
+    return label(otsu_mask(img, min_area=min_area))
 
 
-def segment_watershed(img, min_distance=7):
-    """Otsu mask + distance-transform watershed to separate touching particles."""
-    mask = otsu_mask(img)
+def segment_watershed(img, min_distance=7, min_area=40):
+    """
+    Otsu mask + distance-transform watershed to separate touching particles.
+    min_distance (px) is the smallest allowed spacing between particle centres; min_area (px) drops specks.
+    Both defaults were tuned on 256-px synthetic images and must be rescaled for real image resolutions.
+    """
+    mask = otsu_mask(img, min_area=min_area)
     dist = ndimage.distance_transform_edt(mask)
     peaks = peak_local_max(dist, min_distance=min_distance, labels=label(mask), exclude_border=False)
     markers = np.zeros_like(mask, dtype=np.int32)
@@ -45,41 +49,45 @@ def segment_watershed(img, min_distance=7):
 
 
 # ---------------------------------------------------------------- evaluation
-def _iou(a, b):
-    inter = np.logical_and(a, b).sum()
-    union = np.logical_or(a, b).sum()
-    return inter / union if union else 0.0
+def _relabel(lab):
+    """Map arbitrary ids to 1..N (0 stays background); return relabelled array and N."""
+    ids = np.unique(lab)
+    ids = ids[ids != 0]
+    out = np.zeros(lab.shape, dtype=np.int64)
+    nz = lab != 0
+    out[nz] = np.searchsorted(ids, lab[nz]) + 1
+    return out, len(ids)
 
 
 def evaluate(pred_lab, gt_lab, iou_thresh=0.3):
     """
-    Greedy match each GT particle to its best-overlapping prediction.
-    Returns dict with per-particle size errors and IoUs, plus detection counts.
+    One-to-one matching of ground-truth and predicted particles by IoU (greedy, highest IoU first).
+    All pairwise overlaps come from a single bincount, so cost does not grow with particles x image size.
+    Returns per-matched-particle size errors (equivalent-diameter difference, px) and IoUs, plus TP/FP/FN.
     """
-    gt_ids = [i for i in np.unique(gt_lab) if i != 0]
-    pr_ids = [i for i in np.unique(pred_lab) if i != 0]
-    used = set()
-    size_err, ious = [], []
-    tp = 0
-    for g in gt_ids:
-        gmask = gt_lab == g
-        best, best_iou = None, 0.0
-        for p in pr_ids:
-            if p in used:
-                continue
-            v = _iou(gmask, pred_lab == p)
-            if v > best_iou:
-                best, best_iou = p, v
-        if best is not None and best_iou >= iou_thresh:
-            used.add(best)
-            tp += 1
-            ious.append(best_iou)
-            d_gt = np.sqrt(4 * gmask.sum() / np.pi)
-            d_pr = np.sqrt(4 * (pred_lab == best).sum() / np.pi)
-            size_err.append(abs(d_gt - d_pr))
-    fp = len(pr_ids) - tp
-    fn = len(gt_ids) - tp
-    return {"size_err": size_err, "iou": ious, "tp": tp, "fp": fp, "fn": fn}
+    g, n_g = _relabel(gt_lab)
+    p, n_p = _relabel(pred_lab)
+    if n_g == 0 or n_p == 0:
+        return {"size_err": [], "iou": [], "tp": 0, "fp": n_p, "fn": n_g}
+
+    counts = np.bincount((g * (n_p + 1) + p).ravel(), minlength=(n_g + 1) * (n_p + 1)).reshape(n_g + 1, n_p + 1)
+    inter = counts[1:, 1:].astype(np.float64)
+    area_g = counts[1:, :].sum(axis=1).astype(np.float64)
+    area_p = counts[:, 1:].sum(axis=0).astype(np.float64)
+    iou = inter / (area_g[:, None] + area_p[None, :] - inter)
+
+    size_err, ious, used_g, used_p = [], [], set(), set()
+    for flat in np.argsort(iou, axis=None)[::-1]:
+        gi, pi = divmod(int(flat), n_p)
+        if iou[gi, pi] < iou_thresh:
+            break
+        if gi in used_g or pi in used_p:
+            continue
+        used_g.add(gi); used_p.add(pi)
+        ious.append(float(iou[gi, pi]))
+        size_err.append(abs(np.sqrt(4 * area_g[gi] / np.pi) - np.sqrt(4 * area_p[pi] / np.pi)))
+    tp = len(used_g)
+    return {"size_err": size_err, "iou": ious, "tp": tp, "fp": n_p - tp, "fn": n_g - tp}
 
 
 def summarize(results):
