@@ -67,7 +67,9 @@ def _resolve(index, file_name):
     so match the longest path suffix that exists and accept it only if it is unique.
     """
     parts = file_name.replace("\\", "/").split("/")
-    for k in range(len(parts), 0, -1):
+    # Never fall back to the bare file name when the JSON gives a folder: the same name exists in other
+    # folders and would silently pair the annotations with the wrong picture. Keep at least parent/name.
+    for k in range(len(parts), min(2, len(parts)) - 1, -1):
         hits = index.get("/".join(parts[-k:]), [])
         if len(hits) == 1:
             return hits[0]
@@ -96,17 +98,18 @@ def load_coco(image_root, json_path, max_images=None, max_side=None, only_annota
     infos = list(coco["images"])
     if only_annotated:
         infos = [i for i in infos if anns_by_image.get(i["id"])]
+    # Work only with images that exist on disk (a partial download is fine); say how many were absent.
+    paths = {i["id"]: _resolve(index, i["file_name"]) for i in infos}
+    missing = sum(p is None for p in paths.values())
+    infos = [i for i in infos if paths[i["id"]] is not None]
     if sample_seed is not None:
         random.Random(sample_seed).shuffle(infos)
 
-    items, missing, non_polygon, unreadable = [], 0, 0, 0
+    items, non_polygon, unreadable = [], 0, 0
     for info in infos:
         if max_images and len(items) >= max_images:
             break
-        path = _resolve(index, info["file_name"])
-        if path is None:
-            missing += 1
-            continue
+        path = paths[info["id"]]
         img = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
         if img is None:
             unreadable += 1
@@ -127,7 +130,7 @@ def load_coco(image_root, json_path, max_images=None, max_side=None, only_annota
         img, mask = _resize_pair(img, mask, max_side)
         items.append({"raw": img, "mask": mask, "name": info["file_name"]})
 
-    print(f"[data] COCO: {len(items)} images loaded; {missing} not found or ambiguous on disk, "
+    print(f"[data] COCO: {len(items)} images loaded; {missing} listed in the JSON but not on disk (ignored), "
           f"{unreadable} unreadable, {non_polygon} annotations skipped (not polygons)")
     if not items:
         raise SystemExit("No images could be matched to the COCO file; check --data and --coco-json")

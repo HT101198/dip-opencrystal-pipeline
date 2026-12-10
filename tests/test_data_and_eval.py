@@ -82,6 +82,23 @@ def test_coco_real_format_quirks():
         assert a == b and len(a) == 2                                           # seeded sampling is reproducible
 
 
+def test_coco_never_pairs_with_other_folder():
+    """If PS500/x.png is absent but PS150/x.png exists, the PS500 entry must be skipped, not mis-paired."""
+    with tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(os.path.join(tmp, "PolyS", "PS150_1wt"))
+        cv2.imwrite(os.path.join(tmp, "PolyS", "PS150_1wt", "x.png"), np.zeros((50, 50), np.uint8))
+        poly = [5, 5, 30, 5, 30, 30, 5, 30]
+        images = [{"id": 1, "file_name": "PolyS/PS500_1wt/x.png"}]
+        anns = [{"id": 1, "image_id": 1, "category_id": 1, "segmentation": [poly], "iscrowd": 0}]
+        jpath = os.path.join(tmp, "a.json")
+        json.dump({"images": images, "annotations": anns}, open(jpath, "w"))
+        try:
+            load_coco(tmp, jpath)
+            raise AssertionError("should have refused to pair with the PS150 image")
+        except SystemExit:
+            pass
+
+
 def test_folder_loader_on_sample():
     items = load_folders(os.path.join(ROOT, "data", "sample"), max_images=2)
     assert len(items) == 2 and items[0]["raw"].shape == items[0]["mask"].shape
