@@ -14,7 +14,7 @@ Design for a fair test (matches the proposal):
     of the training patches, repeated over several seeds (mean +/- SD)
 
 NOTE: the numpy parts (build_patches, split_by_image) are tested in this
-repository's sandbox. The PyTorch parts require `pip install torch` and were
+repository's sandbox on masks built from PolyS polygons or toy images. The PyTorch parts require `pip install torch` and were
 NOT executed in the sandbox used to write this file; run them on your machine.
 """
 import numpy as np
