@@ -1,9 +1,12 @@
 """
-Run the project pipeline.
+Run the project pipeline (Aims 1-3).
 
-  python run_pipeline.py                         # bundled sample data (data/sample)
-  python run_pipeline.py --data data/raw/ocd     # your own data: images/ and masks/ folders
-  python run_pipeline.py --data synthetic        # generate synthetic images in memory
+  python run_pipeline.py                                   # bundled synthetic sample (data/sample)
+  python run_pipeline.py --data data/raw/polystyrene \
+          --coco-json data/raw/polystyrene/<annotations>.json --max-images 100 --out outputs/ps
+                                                           # OpenCrystalData Dataset-3 (COCO polygons)
+  python run_pipeline.py --data my_folder                  # my_folder/images + my_folder/masks
+  python run_pipeline.py --data synthetic                  # generate synthetic images in memory
 
 Outputs go to --out (default outputs/): aim1_ranking.csv, aim2_per_pipeline.csv,
 figure_pipeline_comparison.png, and (if torch is installed) aim3_data_efficiency.csv/.png
@@ -19,32 +22,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "src"))
 from synthetic_data import make_dataset
 from aim1_preprocessing import evaluate_pipelines, apply_best, candidate_pipelines, diagnose
 from aim2_segmentation import segment_otsu, segment_watershed, evaluate, summarize
-
-
-def load_real(folder, size=None):
-    """
-    Generic loader for real data. Expects:
-        <folder>/images/<name>.png|jpg|tif   grayscale or colour microscope images
-        <folder>/masks/<name>.png            integer instance mask, 0 = background, k = particle k
-    ADAPT THIS to the actual OpenCrystalData layout you download from Kaggle.
-    """
-    img_dir, mask_dir = os.path.join(folder, "images"), os.path.join(folder, "masks")
-    items = []
-    for fn in sorted(os.listdir(img_dir)):
-        stem = os.path.splitext(fn)[0]
-        mpath = next((os.path.join(mask_dir, stem + e) for e in (".png", ".tif", ".tiff")
-                      if os.path.exists(os.path.join(mask_dir, stem + e))), None)
-        if mpath is None:
-            continue
-        img = cv2.imread(os.path.join(img_dir, fn), cv2.IMREAD_GRAYSCALE)
-        m = cv2.imread(mpath, cv2.IMREAD_UNCHANGED).astype(np.int32)
-        if size:
-            img = cv2.resize(img, (size, size), interpolation=cv2.INTER_AREA)
-            m = cv2.resize(m, (size, size), interpolation=cv2.INTER_NEAREST)
-        items.append({"raw": img, "mask": m})
-    if not items:
-        raise SystemExit(f"No image/mask pairs found under {folder}")
-    return items
+from data_io import load_folders, load_coco
 
 
 def write_csv(path, rows):
@@ -57,7 +35,15 @@ def write_csv(path, rows):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "sample"),
-                    help="folder with images/ and masks/, or the word 'synthetic'")
+                    help="folder with images/ and masks/ (or, with --coco-json, the folder holding the image files), "
+                         "or the word 'synthetic'")
+    ap.add_argument("--coco-json", help="COCO polygon annotation file; images are searched under --data")
+    ap.add_argument("--max-images", type=int, help="use only the first N images (runtime control)")
+    ap.add_argument("--max-side", type=int, help="downscale so the longer image side is at most this many pixels")
+    ap.add_argument("--min-area", type=int, default=40,
+                    help="smallest particle area (px) kept after thresholding; rescale for your image resolution")
+    ap.add_argument("--min-distance", type=int, default=7,
+                    help="watershed: minimum spacing (px) between particle centres; rescale with particle size")
     ap.add_argument("--n", type=int, default=40, help="synthetic images to generate")
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--out", default="outputs", help="folder for results (created if missing)")
@@ -65,10 +51,22 @@ def main():
     out = args.out
     os.makedirs(out, exist_ok=True)
 
-    data = make_dataset(args.n, seed=args.seed) if args.data == "synthetic" else load_real(args.data)
+    if args.data == "synthetic":
+        data = make_dataset(args.n, seed=args.seed)
+    elif args.coco_json:
+        data = load_coco(args.data, args.coco_json, max_images=args.max_images, max_side=args.max_side)
+        print("[note] Out-of-focus particles are not annotated in this dataset, so unannotated-but-real particles "
+              "count as false positives: precision/F1 are pessimistic; recall, size error and IoU are more reliable.")
+    else:
+        data = load_folders(args.data, max_images=args.max_images, max_side=args.max_side)
     raw = [d["raw"] for d in data]
     gts = [d["mask"] for d in data]
-    print(f"[data] {len(raw)} images ({'synthetic stand-in' if args.data == 'synthetic' else args.data})")
+    n_part = [len(np.unique(g)) - 1 for g in gts]
+    print(f"[data] {len(raw)} images, image size {raw[0].shape[1]}x{raw[0].shape[0]}, "
+          f"{int(np.sum(n_part))} annotated particles (median {int(np.median(n_part))}/image) from {args.data}")
+
+    otsu = lambda im: segment_otsu(im, min_area=args.min_area)                                   # noqa: E731
+    watershed = lambda im: segment_watershed(im, min_distance=args.min_distance, min_area=args.min_area)  # noqa: E731
 
     # ---------------- Aim 1
     d = diagnose(raw[0])
@@ -83,7 +81,7 @@ def main():
     rows = []
     for n in names:
         outs = [candidate_pipelines(im)[n](im) for im in raw]
-        for seg_name, seg in [("otsu", segment_otsu), ("watershed", segment_watershed)]:
+        for seg_name, seg in [("otsu", otsu), ("watershed", watershed)]:
             s = summarize([evaluate(seg(o), g) for o, g in zip(outs, gts)])
             rows.append({"pipeline": n, "segmentation": seg_name, **{k: round(v, 4) for k, v in s.items()}})
     write_csv(os.path.join(out, "aim2_per_pipeline.csv"), rows)
