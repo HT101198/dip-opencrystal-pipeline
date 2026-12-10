@@ -18,9 +18,10 @@ Three aims, one module each:
 | 3 | Train a small CNN on raw vs processed patches; accuracy vs training-set size | `src/aim3_cnn_compare.py` |
 
 ## Important status note
-- The pipeline has been **run only on synthetic images**. The real OpenCrystalData could not be downloaded in the
-  environment where the code was written, so the real-data path (`--coco-json`) is implemented from the dataset
-  paper's description and verified only with a COCO file generated from synthetic masks (`tests/`).
+- The pipeline has been **run only on synthetic images**. The real photographs could not be downloaded in the
+  environment where the code was written. The COCO loader **was** checked against the real `PolyS.json`
+  (Dataset-3 annotations): all 1087 annotated entries load with the right number of particles when paired with
+  blank placeholder images. Segmentation quality on the real photographs has **not** been measured.
   Numbers in this README come from the synthetic sample, **not** from real crystallization data, and are not
   evidence for or against the hypothesis.
 - **Aim 3 (CNN training) has not been run end to end**: PyTorch could not be installed in the environment where the
@@ -90,18 +91,46 @@ How to get Dataset-3:
 2. Check the dataset's license on its Kaggle page. This repository does not redistribute any real data.
 3. Download (website button, or the Kaggle CLI using your own token in `~/.kaggle/kaggle.json`, never inside this repo) and unzip into
    `data/raw/polystyrene/` (this folder is git-ignored).
-4. Find the annotation JSON. The exact file names inside the Kaggle download have not been inspected for this repository.
+4. Put `PolyS.json` (the annotation file) next to the image folder, e.g. `data/raw/polystyrene/PolyS.json` and
+   `data/raw/polystyrene/PolyS/PS150_0.01wt/...`. The JSON's `file_name` values are relative paths such as
+   `PolyS/PS500_3.3wt/1586.png`, and the loader matches on that folder path. If your download is laid out
+   differently, the first run prints how many images were not found.
+
+What `PolyS.json` contains (checked directly in the file):
+
+| Item | Value |
+|---|---|
+| Images | 2300, all 1360 x 1024 px, in 23 folders `PolyS/PS<size>_<conc>wt`, 100 images each |
+| Annotated images | 1087 (the other 1213 have no polygons and are skipped by default) |
+| Polygons | 2152 (median 1, maximum 10 per annotated image); `segmentation` is a list of polygons |
+| Classes used | Spherical 2140, Regular 4, Elongated 4, Impurity 4 (all treated as "particle") |
+| File names | only 698 distinct base names for 2300 images, so the loader matches by folder path |
+| `area` field | equals the bounding-box area, so it is never used; masks come from the polygons |
+
+Bead size in pixels (equivalent diameter from the polygons; median, with 10th to 90th percentile). Use it to set
+`--min-area` and `--min-distance`; the pixel size in micrometres is not in the JSON:
+
+| Nominal bead | Polygons | Median px | 10th-90th percentile px |
+|---|---|---|---|
+| 150 um | 1219 | 179 | 87-189 |
+| 300 um | 270 | 332 | 125-384 |
+| 400 um | 496 | 382 | 162-514 |
+| 500 um | 167 | 420 | 155-621 |
 
 Expected input formats (see also `data/README.md`):
 - Folder format: `<folder>/images/<name>.png` + `<folder>/masks/<name>.png` (integer instance mask, 0 = background).
-- COCO format: image files anywhere under `--data`, plus `--coco-json <file>`; only polygon `segmentation` entries are read.
+- COCO format: image files under `--data`, plus `--coco-json <file>`; only polygon `segmentation` entries are read.
 
 ## Running
 1. (Optional) regenerate the sample data: `python scripts/make_sample_data.py`
-2. Check the tests: `python tests/test_data_and_eval.py` (should print four "passed" lines)
+2. Check the tests: `python tests/test_data_and_eval.py` (should print five "passed" lines)
 3. Run the workflow on the bundled sample: `python run_pipeline.py`
-4. Run on Dataset-3 (start small; runtime on real images has not been measured):
-   `python run_pipeline.py --data data/raw/polystyrene --coco-json data/raw/polystyrene/<annotation file>.json --max-images 50 --out outputs/polystyrene`
+4. Run on Dataset-3. Suggested starting command (random 20 annotated images across bead sizes, downscaled to 512 px,
+   thresholds scaled to bead size):
+   `python run_pipeline.py --data data/raw/polystyrene --coco-json data/raw/polystyrene/PolyS.json --sample-seed 1 --max-images 20 --max-side 512 --min-area 300 --min-distance 20 --out outputs/polystyrene`
+   Runtime measured on stand-in images drawn from the real polygons: about 1.4 s per image at `--max-side 512` and about
+   21 s per image at full 1360 x 1024, so all 1087 annotated images take roughly 25 min at 512 px. These values were
+   not tuned on real photographs, so inspect the output figure and adjust.
 5. Look in the output folder (default `outputs/`, git-ignored) for the files listed below.
 
 Arguments:
@@ -110,7 +139,9 @@ Arguments:
 |---|---|---|
 | `--data` | `data/sample` | Folder with `images/` + `masks/`, or (with `--coco-json`) the folder holding the images, or the word `synthetic` |
 | `--coco-json` | none | COCO polygon annotation file |
-| `--max-images` | all | Use only the first N images |
+| `--max-images` | all | Use only N images |
+| `--sample-seed` | none | COCO only: choose the N images at random (reproducible) instead of the first N, which would all come from one folder |
+| `--include-unannotated` | off | COCO only: keep images without annotations (they inflate false positives) |
 | `--max-side` | none | Downscale so the longer side is at most this many pixels (speed) |
 | `--min-area` | 40 | Smallest kept particle area in px; **rescale for your image resolution** |
 | `--min-distance` | 7 | Watershed: minimum spacing between particle centres in px; **rescale with particle size** |
@@ -119,7 +150,7 @@ Arguments:
 
 Other parameters live in the source: FFT spike threshold `z_thresh=3.0` (`aim1_preprocessing.find_periodic_peaks`; tuned on synthetic data), CLAHE `clip=2.0, tile=8`,
 Wiener assumed PSF sigma 1.5 px, IoU match threshold 0.3 (`aim2_segmentation.evaluate`), CNN patch 32 px, 25 epochs, seeds 0-4 (`aim3_cnn_compare`).
-The defaults were chosen on 256-px synthetic images; real bead sizes in pixels are unknown to this repository, so expect to tune `--min-area` and `--min-distance`.
+The defaults were chosen on 256-px synthetic images; for real beads use the pixel sizes in the table above and tune `--min-area` and `--min-distance`.
 
 Outputs:
 
@@ -149,7 +180,7 @@ Produced by `python run_pipeline.py`; copies are in `docs/example_output/`.
    downstream F1/size error on a validation split would be better and is not implemented.
 3. Dataset-3 leaves out-of-focus particles unannotated, so precision/F1 will be too pessimistic; Aim 3 negative patches may also contain such particles.
 4. Size is measured in pixels. Comparing with the manufacturer's size distribution needs a micrometre-per-pixel scale, which is not in this repository.
-5. Overlapping annotated polygons overwrite each other in the rebuilt masks; RLE-encoded annotations are skipped (a count is printed).
+5. Overlapping annotated polygons overwrite each other in the rebuilt masks; RLE-encoded annotations are skipped (a count is printed). The 1087 annotated images are about half of Dataset-3, and 150 um beads make up over half of the polygons.
 6. Aim 3 uses a stand-in task (particle vs background patches) and is untested end to end (see status note).
 7. Wiener restoration assumes a Gaussian blur; the real blur is unknown.
 8. One random draw per condition in Aim 2; no confidence intervals yet.
