@@ -3,7 +3,8 @@ Run the project pipeline (Aims 1-3).
 
   python run_pipeline.py                                   # bundled synthetic sample (data/sample)
   python run_pipeline.py --data data/raw/polystyrene \
-          --coco-json data/raw/polystyrene/<annotations>.json --max-images 100 --out outputs/ps
+          --coco-json data/raw/polystyrene/PolyS.json --sample-seed 1 --max-images 100 --max-side 512 \
+          --min-area 300 --min-distance 20 --out outputs/ps
                                                            # OpenCrystalData Dataset-3 (COCO polygons)
   python run_pipeline.py --data my_folder                  # my_folder/images + my_folder/masks
   python run_pipeline.py --data synthetic                  # generate synthetic images in memory
@@ -38,7 +39,12 @@ def main():
                     help="folder with images/ and masks/ (or, with --coco-json, the folder holding the image files), "
                          "or the word 'synthetic'")
     ap.add_argument("--coco-json", help="COCO polygon annotation file; images are searched under --data")
-    ap.add_argument("--max-images", type=int, help="use only the first N images (runtime control)")
+    ap.add_argument("--max-images", type=int, help="use only N images (runtime control; see --sample-seed)")
+    ap.add_argument("--sample-seed", type=int,
+                    help="COCO only: pick the --max-images subset at random with this seed instead of the first N")
+    ap.add_argument("--include-unannotated", action="store_true",
+                    help="COCO only: keep images with no annotations (default skips them; they would count "
+                         "every detected particle as a false positive)")
     ap.add_argument("--max-side", type=int, help="downscale so the longer image side is at most this many pixels")
     ap.add_argument("--min-area", type=int, default=40,
                     help="smallest particle area (px) kept after thresholding; rescale for your image resolution")
@@ -54,7 +60,8 @@ def main():
     if args.data == "synthetic":
         data = make_dataset(args.n, seed=args.seed)
     elif args.coco_json:
-        data = load_coco(args.data, args.coco_json, max_images=args.max_images, max_side=args.max_side)
+        data = load_coco(args.data, args.coco_json, max_images=args.max_images, max_side=args.max_side,
+                         only_annotated=not args.include_unannotated, sample_seed=args.sample_seed)
         print("[note] Out-of-focus particles are not annotated in this dataset, so unannotated-but-real particles "
               "count as false positives: precision/F1 are pessimistic; recall, size error and IoU are more reliable.")
     else:
