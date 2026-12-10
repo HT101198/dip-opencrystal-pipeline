@@ -16,7 +16,7 @@ Paired by file name without extension.
 
 **COCO format (OpenCrystalData Dataset-3)**
 
-    <folder>/**/<image files>     anywhere below the folder; matched to the JSON by base file name
+    <folder>/**/<image files>     anywhere below the folder; matched to the JSON by folder path (base names repeat across folders)
     PolyS.json                    passed with --coco-json; needs "images" and "annotations" with polygon "segmentation"
 
 See the main README for how to obtain the real data. Real data is never committed to this repository.
